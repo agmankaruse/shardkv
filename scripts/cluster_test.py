@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Exercise actual TCP Raft, disk recovery and atomic visibility across processes."""
+
 import concurrent.futures
 import http.client
 import json
 import os
-from pathlib import Path
 import random
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 
 def ports():
@@ -45,7 +46,8 @@ class Cluster:
         with (self.dir / f"{name}.log").open("ab") as log:
             self.nodes[name] = subprocess.Popen(
                 [self.binary, "-node", name, "-peers", peers, "-data", self.dir / name],
-                stdout=log, stderr=log,
+                stdout=log,
+                stderr=log,
             )
 
     def kill(self, name):
@@ -65,9 +67,12 @@ class Cluster:
                 raise RuntimeError((self.dir / f"{node}.log").read_text())
             conn = http.client.HTTPConnection("127.0.0.1", self.ports[node], timeout=2)
             try:
-                conn.request("GET" if body is None else "POST", path,
-                             body=None if body is None else json.dumps(body),
-                             headers={"Content-Type": "application/json"})
+                conn.request(
+                    "GET" if body is None else "POST",
+                    path,
+                    body=None if body is None else json.dumps(body),
+                    headers={"Content-Type": "application/json"},
+                )
                 response = conn.getresponse()
                 data = response.read()
                 if response.status == expected:
@@ -106,8 +111,10 @@ def run(c):
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(lambda n: c.request(n, "/v1/txn", write(0)), "abc" * 8))
         assert all(r == first for r in results)
-        writes = [pool.submit(c.request, "abc"[i % 3], "/v1/txn", write(i))
-                  for i in range(1, 21)]
+        writes = [
+            pool.submit(c.request, "abc"[i % 3], "/v1/txn", write(i))
+            for i in range(1, 21)
+        ]
         samples = 0
         while not all(w.done() for w in writes):
             check(c.request("b", read))
@@ -144,13 +151,31 @@ def run(c):
         while c.request(victim, "/v1/status")["local_revision"] < 23 + group:
             assert time.monotonic() < end, "replica did not catch up"
             time.sleep(0.1)
+    # Leave the journal leader alone. It must not acknowledge a new write
+    # or return a "current" snapshot without a voting majority.
+    leader = c.request("a", "/v1/status")["leaders"][0]
+    assert leader in c.nodes
+    for node in list(c.nodes):
+        if node != leader:
+            c.kill(node)
+    c.request(leader, "/v1/txn", write(99), expected=503, timeout=6)
+    c.request(leader, read, expected=503, timeout=6)
+    print("Minority refused both the write and the latest read")
     c.close()
     for name in "abc":
         c.start(name)
-    check(c.request("a", read), 52)
+    # The interrupted proposal may be replayed after recovery. Its receipt
+    # and the write set must be stable across retries.
+    retry = c.request("a", "/v1/txn", write(99))
+    assert retry["revision"] == 26, retry
+    assert c.request("b", "/v1/txn", write(99)) == retry
+    check(c.request("a", read), 99)
+    check(c.request("a", read + "&at=25"), 52)
     assert c.request("c", "/v1/txn", write(0)) == first
     check(c.request("b", read + "&at=1"), 0)
-    print("PASS: failover, rollback, atomic reads, retries, full restart and MVCC history")
+    print(
+        "PASS: failover, rollback, atomic reads, retries, full restart and MVCC history"
+    )
 
 
 if __name__ == "__main__":

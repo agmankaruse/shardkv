@@ -76,7 +76,7 @@ Arrows between groups show logical dependencies. Every node hosts one replica of
 
 `make test` runs the Go race detector. One test pauses the coordinator after a durable decision, applies only the first participant, checks the old snapshot, snapshots all groups, restarts and verifies the completed transaction. Other tests exercise stale messages, concurrent retries, compare-and-set failures, tombstones and restore validation.
 
-`make integration` launches three independent binaries with separate temporary disks and real TCP connections. It checks concurrent reads during writes, rejects a cross-shard conflict, kills each elected group leader in turn, verifies progress on two surviving nodes and restarts the entire cluster. Run it without other services on the test ports. The script chooses available loopback ports and cleans up its own children.
+`make integration` launches three independent binaries with separate temporary disks and real TCP connections. It checks concurrent reads during writes, rejects a cross-shard conflict, kills each elected group leader in turn, verifies progress on two surviving nodes, checks that a minority cannot acknowledge a new write or a latest read, then restarts the entire cluster. Run it without other services on the test ports. The script chooses available loopback ports and cleans up its own children.
 
 ## Deployment boundaries
 
